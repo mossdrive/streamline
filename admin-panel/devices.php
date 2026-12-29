@@ -21,6 +21,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->prepare('UPDATE devices SET status = ?, policy_override = ?, notes = ? WHERE id = ?')
             ->execute([$status, $policy, $notes, $id]);
         flash('success', 'Device updated.');
+    } elseif ($op === 'push_update') {
+        $hasPkg = (get_setting('client_update_file', '') !== '' && is_file(__DIR__ . '/assets/uploads/client/' . basename(get_setting('client_update_file', ''))))
+            || get_setting('client_update_url', '') !== '';
+        if (!$hasPkg) {
+            flash('error', 'No client update package configured yet. Upload an installer or set a URL under Settings → Push Update to Installed Windows Clients.');
+        } else {
+            $pdo->prepare("UPDATE devices SET force_update = 1, update_status = 'Update queued' WHERE id = ?")
+                ->execute([$id]);
+            flash('success', 'Client update queued for this PC. It will install automatically on its next check-in (~60s).');
+        }
     } elseif ($op === 'delete') {
         $pdo->prepare('DELETE FROM devices WHERE id = ?')->execute([$id]);
         flash('success', 'Device removed.');
@@ -81,6 +91,9 @@ render_header('Devices', 'devices');
               <td>
                 <div><?= e($d['windows_user'] ?: '—') ?></div>
                 <div class="mono" style="font-size:11.5px; color:var(--muted);"><?= e($d['ip_address']) ?> <?= $d['client_version'] ? '· v' . e($d['client_version']) : '' ?></div>
+                <?php if (!empty($d['update_status'])): ?>
+                  <div style="font-size:11.5px; margin-top:2px; color:<?= str_starts_with($d['update_status'], 'Error') ? '#dc2626' : '#139e0e' ?>;"><?= e($d['update_status']) ?></div>
+                <?php endif; ?>
               </td>
               <td><?= e(time_ago($d['last_seen'])) ?></td>
               <td>
@@ -103,12 +116,20 @@ render_header('Devices', 'devices');
                 </form>
               </td>
               <td>
-                <form method="post" onsubmit="return confirm('Remove this device?');">
-                  <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
-                  <input type="hidden" name="op" value="delete">
-                  <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
-                  <button type="submit" class="btn btn-sm btn-danger">Remove</button>
-                </form>
+                <div class="actions-inline">
+                  <form method="post" style="display:inline;" onsubmit="return confirm('Push the configured client update to this PC now?');">
+                    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                    <input type="hidden" name="op" value="push_update">
+                    <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+                    <button type="submit" class="btn btn-sm btn-secondary">Push Update</button>
+                  </form>
+                  <form method="post" style="display:inline;" onsubmit="return confirm('Remove this device?');">
+                    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+                    <input type="hidden" name="op" value="delete">
+                    <input type="hidden" name="id" value="<?= (int)$d['id'] ?>">
+                    <button type="submit" class="btn btn-sm btn-danger">Remove</button>
+                  </form>
+                </div>
               </td>
             </tr>
           <?php endforeach; ?>

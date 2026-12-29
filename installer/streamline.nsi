@@ -5,7 +5,7 @@
 
 !define APP_NAME "Streamline"
 !define APP_FULL_NAME "Streamline Internet Filter"
-!define APP_VERSION "1.0.0"
+!define APP_VERSION "1.1.0"
 !define APP_PUBLISHER "Streamline"
 !define SERVICE_NAME "StreamlineFilterService"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Streamline"

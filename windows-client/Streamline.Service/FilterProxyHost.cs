@@ -17,6 +17,7 @@ public sealed class FilterProxyHost : BackgroundService
     private readonly ILogger<FilterProxyHost> _logger;
     private readonly StreamlineConfig _config;
     private readonly AdminApiClient _api;
+    private readonly ClientUpdater _updater;
     private ProxyServer? _proxyServer;
     private ExplicitProxyEndPoint? _endPoint;
 
@@ -30,6 +31,7 @@ public sealed class FilterProxyHost : BackgroundService
         _config = StreamlineConfig.LoadOrCreate();
         _offlineMode = _config.OfflineMode;
         _api = new AdminApiClient(_config);
+        _updater = new ClientUpdater(_api, _logger);
 
         if (File.Exists(StreamlineConfig.OfflineBlockPath))
         {
@@ -292,6 +294,10 @@ public sealed class FilterProxyHost : BackgroundService
                 _offlineBlockHtml = hb.OfflineBlockHtml;
                 try { File.WriteAllText(StreamlineConfig.OfflineBlockPath, hb.OfflineBlockHtml); }
                 catch { }
+            }
+            if (hb.Update is { Available: true } && !string.IsNullOrWhiteSpace(hb.Update.DownloadUrl))
+            {
+                _updater.TryStartUpdate(hb.Update);
             }
         }
     }

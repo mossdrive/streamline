@@ -120,7 +120,21 @@ You can update the Admin Panel directly from GitHub without re-uploading files m
 
 ---
 
-## 10. Windows 11 Client Tips
+## 10. Pushing Updates to Installed Windows Clients (**Settings** & **Devices**)
+
+Windows 11 PCs running Streamline **v1.1.0 or later** can be upgraded remotely right from the Admin Panel:
+
+1. Go to **Settings → Push Update to Installed Windows Clients**.
+2. Enter the **Target Client Version** (for example `1.2.0`).
+3. Either **Upload Installer** (`StreamlineSetup.exe` or `StreamlineSetup-win11.zip` — the SHA-256 checksum is computed automatically) or paste a **Direct Download URL** (such as a GitHub Release link).
+4. Click **Save & Push Update to Outdated PCs** to upgrade any PC running an older version, or **Force Re-Push to All PCs** to reinstall/upgrade every connected PC.
+5. To push an update to a single computer, go to **Devices** and click **Push Update** on that PC's row.
+
+Connected PCs check in every 60 seconds, verify the SHA-256 checksum, and silently install the update while preserving their Admin Panel URL and API Key. Progress appears under each PC on the **Devices** page.
+
+---
+
+## 11. Windows 11 Client Tips
 
 - **Check Status / Change Server:** Double-click the **Streamline** icon in the Windows 11 system tray to view connection status, or right-click and choose **Configure Server & API Key...** (requires Administrator permission).
 - **Uninstall:** Open **Windows Settings → Apps → Installed Apps → Streamline Internet Filter → Uninstall**. This stops the service, restores Windows proxy settings, and removes the Streamline root certificate cleanly.

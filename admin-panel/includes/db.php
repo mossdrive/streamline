@@ -179,11 +179,28 @@ function init_schema(PDO $pdo): void
         'github_token' => '',
         'github_last_sha' => '',
         'github_last_updated' => '',
+
+        // Windows Client Push Update settings
+        'client_latest_version' => '1.1.0',
+        'client_update_url' => '',
+        'client_update_file' => '',
+        'client_update_sha256' => '',
+        'client_update_notes' => '',
+        'client_update_pushed_at' => '',
     ];
 
     $insert = $pdo->prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     foreach ($defaults as $k => $v) {
         $insert->execute([$k, $v]);
+    }
+
+    // Safe migrations for existing databases
+    $deviceCols = array_column($pdo->query('PRAGMA table_info(devices)')->fetchAll(), 'name');
+    if (!in_array('force_update', $deviceCols, true)) {
+        $pdo->exec("ALTER TABLE devices ADD COLUMN force_update INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!in_array('update_status', $deviceCols, true)) {
+        $pdo->exec("ALTER TABLE devices ADD COLUMN update_status TEXT NOT NULL DEFAULT ''");
     }
 
     // Seed default URL and Content-Type filter catalogs on fresh install

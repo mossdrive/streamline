@@ -79,6 +79,75 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             flash('error', 'GitHub pull failed: ' . $res['error']);
         }
+    } elseif ($op === 'save_client_update' || $op === 'force_push_all') {
+        $targetVer = trim((string)($_POST['client_latest_version'] ?? ''));
+        $extUrl    = trim((string)($_POST['client_update_url'] ?? ''));
+        $sha256    = strtolower(trim((string)($_POST['client_update_sha256'] ?? '')));
+        $notes     = trim((string)($_POST['client_update_notes'] ?? ''));
+
+        if ($targetVer !== '') {
+            set_setting('client_latest_version', $targetVer);
+        }
+        set_setting('client_update_notes', $notes);
+
+        // Handle direct installer upload (.exe or .zip)
+        if (!empty($_FILES['client_installer']['name']) && ($_FILES['client_installer']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+            $origName = basename((string)$_FILES['client_installer']['name']);
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            if (!in_array($ext, ['exe', 'zip'], true)) {
+                flash('error', 'Client installer must be a .exe or .zip file (e.g. StreamlineSetup.exe or StreamlineSetup-win11.zip).');
+                header('Location: settings.php#client-update');
+                exit;
+            }
+            $uploadDir = __DIR__ . '/assets/uploads/client';
+            if (!is_dir($uploadDir)) {
+                mkdir($uploadDir, 0755, true);
+            }
+            $safeName = 'StreamlineSetup-' . preg_replace('/[^A-Za-z0-9._-]/', '_', $targetVer ?: 'latest') . '.' . $ext;
+            $destPath = $uploadDir . '/' . $safeName;
+            if (!move_uploaded_file($_FILES['client_installer']['tmp_name'], $destPath)) {
+                flash('error', 'Could not save uploaded installer. Check folder permissions on assets/uploads/client/.');
+                header('Location: settings.php#client-update');
+                exit;
+            }
+            set_setting('client_update_file', $safeName);
+            set_setting('client_update_url', '');
+            set_setting('client_update_sha256', hash_file('sha256', $destPath) ?: '');
+        } else {
+            if (!empty($_POST['clear_client_file'])) {
+                $old = basename(get_setting('client_update_file', ''));
+                if ($old !== '') {
+                    @unlink(__DIR__ . '/assets/uploads/client/' . $old);
+                }
+                set_setting('client_update_file', '');
+            }
+            if ($extUrl !== '') {
+                set_setting('client_update_url', $extUrl);
+                if ($sha256 !== '') {
+                    set_setting('client_update_sha256', $sha256);
+                }
+            } elseif (get_setting('client_update_file', '') === '') {
+                set_setting('client_update_url', '');
+                set_setting('client_update_sha256', $sha256);
+            }
+        }
+
+        $hasPackage = (get_setting('client_update_file', '') !== '' && is_file(__DIR__ . '/assets/uploads/client/' . basename(get_setting('client_update_file', ''))))
+            || get_setting('client_update_url', '') !== '';
+
+        if ($hasPackage) {
+            set_setting('client_update_pushed_at', gmdate('Y-m-d H:i:s') . ' UTC');
+            if ($op === 'force_push_all') {
+                $pdo->exec("UPDATE devices SET force_update = 1, update_status = 'Update queued'");
+                flash('success', "Forced update (v" . get_setting('client_latest_version') . ") queued for all Windows 11 clients.");
+            } else {
+                $pdo->prepare("UPDATE devices SET update_status = 'Update queued' WHERE client_version != ?")
+                    ->execute([get_setting('client_latest_version')]);
+                flash('success', "Client update v" . get_setting('client_latest_version') . " saved and pushed. Connected PCs will upgrade automatically on their next check-in (~60s).");
+            }
+        } else {
+            flash('success', 'Client update settings saved. Upload an installer or enter a download URL to push updates.');
+        }
     } elseif ($op === 'change_password') {
         $current = (string)($_POST['current_password'] ?? '');
         $new1    = (string)($_POST['new_password'] ?? '');
@@ -297,6 +366,63 @@ render_header('Settings', 'settings');
       <button type="submit" class="btn btn-success">Pull Latest from GitHub</button>
     </form>
   </div>
+</div>
+
+<div class="card" id="client-update">
+  <div class="card-title">Push Update to Installed Windows Clients</div>
+  <p class="card-sub">Upload a new <span class="mono">StreamlineSetup.exe</span> (or <span class="mono">StreamlineSetup-win11.zip</span>) or paste a direct download URL. Connected Windows 11 PCs check in every 60 seconds and silently install the update while preserving their configuration.</p>
+  <?php if (!empty($s['client_update_file']) || !empty($s['client_update_url'])): ?>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">
+      Active package:
+      <strong>v<?= e($s['client_latest_version'] ?? '') ?></strong>
+      —
+      <?php if (!empty($s['client_update_file'])): ?>
+        Uploaded file <span class="mono"><?= e($s['client_update_file']) ?></span>
+      <?php else: ?>
+        URL <span class="mono"><?= e($s['client_update_url']) ?></span>
+      <?php endif; ?>
+      <?php if (!empty($s['client_update_pushed_at'])): ?>
+        (pushed <?= e($s['client_update_pushed_at']) ?>)
+      <?php endif; ?>
+    </p>
+  <?php endif; ?>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Target Client Version</label>
+        <input type="text" name="client_latest_version" class="form-control" placeholder="e.g. 1.2.0" value="<?= e($s['client_latest_version'] ?? '1.1.0') ?>" required>
+      </div>
+      <div class="form-group">
+        <label>Upload Installer (.exe or .zip)</label>
+        <input type="file" name="client_installer" class="form-control" accept=".exe,.zip">
+      </div>
+    </div>
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Or Direct Download URL (optional if uploading above)</label>
+        <input type="url" name="client_update_url" class="form-control" placeholder="https://github.com/mossdrive/streamline/releases/download/v1.2.0/StreamlineSetup.exe" value="<?= e($s['client_update_url'] ?? '') ?>">
+      </div>
+      <div class="form-group">
+        <label>SHA-256 Checksum (auto-computed for uploads; optional for URLs)</label>
+        <input type="text" name="client_update_sha256" class="form-control mono" placeholder="Optional SHA-256 hex digest" value="<?= e($s['client_update_sha256'] ?? '') ?>">
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Release Notes (optional)</label>
+      <input type="text" name="client_update_notes" class="form-control" placeholder="What changed in this client version?" value="<?= e($s['client_update_notes'] ?? '') ?>">
+    </div>
+    <?php if (!empty($s['client_update_file'])): ?>
+      <label class="checkbox-row">
+        <input type="checkbox" name="clear_client_file" value="1">
+        <span>Remove currently uploaded installer (<?= e($s['client_update_file']) ?>)</span>
+      </label>
+    <?php endif; ?>
+    <div class="actions-inline">
+      <button type="submit" name="op" value="save_client_update" class="btn btn-success">Save &amp; Push Update to Outdated PCs</button>
+      <button type="submit" name="op" value="force_push_all" class="btn btn-secondary" onclick="return confirm('Force-push this update to ALL connected Windows 11 PCs (even those already on the target version)?');">Force Re-Push to All PCs</button>
+    </div>
+  </form>
 </div>
 
 <?php render_footer(); ?>

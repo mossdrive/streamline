@@ -32,6 +32,24 @@ public sealed class CheckDecision
     public string? BlockHtml { get; set; }
 }
 
+public sealed class ClientUpdateInfo
+{
+    [JsonPropertyName("available")]
+    public bool Available { get; set; }
+
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = "";
+
+    [JsonPropertyName("download_url")]
+    public string DownloadUrl { get; set; } = "";
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = "";
+
+    [JsonPropertyName("force")]
+    public bool Force { get; set; }
+}
+
 public sealed class HeartbeatResponse
 {
     [JsonPropertyName("ok")]
@@ -48,11 +66,14 @@ public sealed class HeartbeatResponse
 
     [JsonPropertyName("offline_block_html")]
     public string? OfflineBlockHtml { get; set; }
+
+    [JsonPropertyName("update")]
+    public ClientUpdateInfo? Update { get; set; }
 }
 
 public sealed class AdminApiClient : IDisposable
 {
-    public const string ClientVersion = "1.0.0";
+    public const string ClientVersion = "1.1.0";
 
     private readonly HttpClient _http;
     private readonly StreamlineConfig _config;
@@ -129,7 +150,7 @@ public sealed class AdminApiClient : IDisposable
         }
     }
 
-    public async Task<HeartbeatResponse?> HeartbeatAsync(CancellationToken ct)
+    public async Task<HeartbeatResponse?> HeartbeatAsync(CancellationToken ct, string updateStatus = "")
     {
         var baseUrl = _config.NormalizedAdminUrl;
         if (string.IsNullOrWhiteSpace(baseUrl))
@@ -149,6 +170,7 @@ public sealed class AdminApiClient : IDisposable
                 hostname = Environment.MachineName,
                 windows_user = GetActiveUserHint(),
                 client_version = ClientVersion,
+                update_status = updateStatus,
             });
 
             using var resp = await _http.SendAsync(req, ct);
@@ -170,6 +192,36 @@ public sealed class AdminApiClient : IDisposable
             LastError = ex.Message;
             return null;
         }
+    }
+
+    public async Task DownloadUpdateFileAsync(string url, string destPath, CancellationToken ct)
+    {
+        using var handler = new SocketsHttpHandler
+        {
+            UseProxy = false,
+            AllowAutoRedirect = true,
+            ConnectTimeout = TimeSpan.FromSeconds(15),
+        };
+        using var dlClient = new HttpClient(handler)
+        {
+            Timeout = TimeSpan.FromMinutes(5),
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.UserAgent.ParseAdd("Streamline-Client/" + ClientVersion);
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+            !string.IsNullOrWhiteSpace(_config.AdminHost) &&
+            uri.Host.Equals(_config.AdminHost, StringComparison.OrdinalIgnoreCase))
+        {
+            req.Headers.Add("X-API-Key", _config.ApiKey);
+        }
+
+        using var resp = await dlClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        resp.EnsureSuccessStatusCode();
+
+        await using var src = await resp.Content.ReadAsStreamAsync(ct);
+        await using var dst = File.Create(destPath);
+        await src.CopyToAsync(dst, ct);
     }
 
     public async Task<string> ForwardAccessRequestAsync(string rawJsonBody, CancellationToken ct)

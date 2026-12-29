@@ -9,7 +9,7 @@
     <ApplicationIcon>streamline.ico</ApplicationIcon>
     <AssemblyName>Streamline.Service</AssemblyName>
     <Product>Streamline Internet Filter</Product>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
