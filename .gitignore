@@ -1,0 +1,19 @@
+# Build outputs & installers
+build/
+dist/
+windows-client/**/bin/
+windows-client/**/obj/
+
+# Local SQLite database & uploads
+admin-panel/data/*.sqlite
+admin-panel/data/*.sqlite-wal
+admin-panel/data/*.sqlite-shm
+admin-panel/assets/uploads/*
+!admin-panel/assets/uploads/.gitkeep
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.user
+*.suo
+.vs/
