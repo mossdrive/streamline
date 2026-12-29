@@ -108,13 +108,59 @@ function github_check_latest(string $repo, string $branch, string $token = ''): 
     ];
 }
 
+function github_apply_file(string $appRoot, string $entryName, string $subdirClean, array $protectedPrefixes, string $content, int &$updated, int &$skipped): void
+{
+    $entryName = str_replace('\\', '/', ltrim($entryName, './'));
+    // Strip top-level GitHub archive folder (e.g. "mossdrive-streamline-abc1234/")
+    $slashPos = strpos($entryName, '/');
+    if ($slashPos === false) {
+        return;
+    }
+    $rel = substr($entryName, $slashPos + 1);
+    if ($rel === '' || str_ends_with($rel, '/')) {
+        return;
+    }
+
+    if ($subdirClean !== '') {
+        $prefix = $subdirClean . '/';
+        if (!str_starts_with($rel, $prefix)) {
+            return;
+        }
+        $rel = substr($rel, strlen($prefix));
+    }
+
+    // Prevent directory traversal
+    if ($rel === '' || str_contains($rel, '..') || str_starts_with($rel, '/')) {
+        return;
+    }
+
+    foreach ($protectedPrefixes as $prot) {
+        if (str_starts_with($rel, $prot)) {
+            $skipped++;
+            return;
+        }
+    }
+
+    $destPath = $appRoot . '/' . $rel;
+    $destDir  = dirname($destPath);
+    if (!is_dir($destDir) && !@mkdir($destDir, 0755, true)) {
+        throw new RuntimeException("Could not create directory: $rel");
+    }
+    if (@file_put_contents($destPath, $content) === false) {
+        throw new RuntimeException("Could not write file (check folder permissions): $rel");
+    }
+    $updated++;
+}
+
 /**
  * Pulls the latest admin-panel files from GitHub without touching data/ (SQLite DB) or assets/uploads/.
  */
 function github_pull_update(string $repo, string $branch, string $subdir = 'admin-panel', string $token = ''): array
 {
-    if (!class_exists('ZipArchive')) {
-        return ['ok' => false, 'error' => 'PHP ZipArchive extension (php-zip) is required on this server to extract GitHub updates.'];
+    $useZip  = class_exists('ZipArchive');
+    $usePhar = !$useZip && class_exists('PharData');
+    if (!$useZip && !$usePhar) {
+        return ['ok' => false, 'error' => 'PHP ZipArchive or PharData extension is required on this server to extract GitHub updates.'];
     }
 
     $latest = github_check_latest($repo, $branch, $token);
@@ -123,21 +169,6 @@ function github_pull_update(string $repo, string $branch, string $subdir = 'admi
     }
 
     $appRoot = dirname(__DIR__);
-    $tmpZip  = $appRoot . '/data/github-update-' . bin2hex(random_bytes(6)) . '.zip';
-
-    $zipUrl = 'https://api.github.com/repos/' . trim($repo, '/') . '/zipball/' . rawurlencode($branch);
-    $dl = github_http_get($zipUrl, $token, $tmpZip);
-    if (!$dl['ok']) {
-        @unlink($tmpZip);
-        return ['ok' => false, 'error' => 'Failed to download archive from GitHub: ' . $dl['error']];
-    }
-
-    $zip = new ZipArchive();
-    if ($zip->open($tmpZip) !== true) {
-        @unlink($tmpZip);
-        return ['ok' => false, 'error' => 'Downloaded GitHub archive could not be opened as a ZIP file.'];
-    }
-
     $subdirClean = trim(str_replace('\\', '/', $subdir), '/');
     $updated = 0;
     $skipped = 0;
@@ -148,67 +179,76 @@ function github_pull_update(string $repo, string $branch, string $subdir = 'admi
         'assets/uploads/',
     ];
 
-    try {
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $entryName = str_replace('\\', '/', $zip->getNameIndex($i));
-            // Strip top-level GitHub archive folder (e.g. "mossdrive-streamline-abc1234/")
-            $slashPos = strpos($entryName, '/');
-            if ($slashPos === false) {
-                continue;
-            }
-            $rel = substr($entryName, $slashPos + 1);
-            if ($rel === '' || str_ends_with($rel, '/')) {
-                continue;
-            }
+    $rand = bin2hex(random_bytes(6));
 
-            if ($subdirClean !== '') {
-                $prefix = $subdirClean . '/';
-                if (!str_starts_with($rel, $prefix)) {
+    if ($useZip) {
+        $tmpZip = $appRoot . '/data/github-update-' . $rand . '.zip';
+        $zipUrl = 'https://api.github.com/repos/' . trim($repo, '/') . '/zipball/' . rawurlencode($branch);
+        $dl = github_http_get($zipUrl, $token, $tmpZip);
+        if (!$dl['ok']) {
+            @unlink($tmpZip);
+            return ['ok' => false, 'error' => 'Failed to download archive from GitHub: ' . $dl['error']];
+        }
+
+        $zip = new ZipArchive();
+        if ($zip->open($tmpZip) !== true) {
+            @unlink($tmpZip);
+            return ['ok' => false, 'error' => 'Downloaded GitHub archive could not be opened as a ZIP file.'];
+        }
+
+        try {
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $entryName = $zip->getNameIndex($i);
+                if (str_ends_with(str_replace('\\', '/', $entryName), '/')) {
                     continue;
                 }
-                $rel = substr($rel, strlen($prefix));
-            }
-
-            // Prevent directory traversal
-            if ($rel === '' || str_contains($rel, '..') || str_starts_with($rel, '/')) {
-                continue;
-            }
-
-            $isProtected = false;
-            foreach ($protectedPrefixes as $prot) {
-                if (str_starts_with($rel, $prot)) {
-                    $isProtected = true;
-                    break;
+                $content = $zip->getFromIndex($i);
+                if ($content === false) {
+                    throw new RuntimeException("Could not read file from archive: $entryName");
                 }
+                github_apply_file($appRoot, $entryName, $subdirClean, $protectedPrefixes, $content, $updated, $skipped);
             }
-            if ($isProtected) {
-                $skipped++;
-                continue;
-            }
-
-            $destPath = $appRoot . '/' . $rel;
-            $destDir  = dirname($destPath);
-            if (!is_dir($destDir) && !@mkdir($destDir, 0755, true)) {
-                throw new RuntimeException("Could not create directory: $rel");
-            }
-
-            $content = $zip->getFromIndex($i);
-            if ($content === false) {
-                throw new RuntimeException("Could not read file from archive: $rel");
-            }
-            if (@file_put_contents($destPath, $content) === false) {
-                throw new RuntimeException("Could not write file (check folder permissions): $rel");
-            }
-            $updated++;
+        } catch (Throwable $ex) {
+            $zip->close();
+            @unlink($tmpZip);
+            return ['ok' => false, 'error' => $ex->getMessage()];
         }
-    } catch (Throwable $ex) {
+
         $zip->close();
         @unlink($tmpZip);
-        return ['ok' => false, 'error' => $ex->getMessage()];
-    }
+    } else {
+        $tmpTarGz = $appRoot . '/data/github-update-' . $rand . '.tar.gz';
+        $tarUrl = 'https://api.github.com/repos/' . trim($repo, '/') . '/tarball/' . rawurlencode($branch);
+        $dl = github_http_get($tarUrl, $token, $tmpTarGz);
+        if (!$dl['ok']) {
+            @unlink($tmpTarGz);
+            return ['ok' => false, 'error' => 'Failed to download archive from GitHub: ' . $dl['error']];
+        }
 
-    $zip->close();
-    @unlink($tmpZip);
+        try {
+            $phar = new PharData($tmpTarGz);
+            $basePrefix = 'phar://' . str_replace('\\', '/', $tmpTarGz) . '/';
+            $it = new RecursiveIteratorIterator($phar);
+            foreach ($it as $file) {
+                if ($file->isDir()) {
+                    continue;
+                }
+                $fullPath = str_replace('\\', '/', $file->getPathname());
+                $entryName = str_starts_with($fullPath, $basePrefix)
+                    ? substr($fullPath, strlen($basePrefix))
+                    : $file->getFilename();
+                $content = @file_get_contents($file->getPathname());
+                if ($content === false) {
+                    throw new RuntimeException("Could not read file from archive: $entryName");
+                }
+                github_apply_file($appRoot, $entryName, $subdirClean, $protectedPrefixes, $content, $updated, $skipped);
+            }
+        } catch (Throwable $ex) {
+            @unlink($tmpTarGz);
+            return ['ok' => false, 'error' => $ex->getMessage()];
+        }
+        @unlink($tmpTarGz);
+    }
 
     if ($updated === 0) {
         return ['ok' => false, 'error' => "No files found under '$subdirClean/' in $repo ($branch)."];
