@@ -171,6 +171,14 @@ function init_schema(PDO $pdo): void
         'bp_show_request_btn' => '1',
         'bp_show_support' => '1',
         'bp_custom_html' => '',
+
+        // GitHub Updater settings
+        'github_repo' => 'mossdrive/streamline',
+        'github_branch' => 'main',
+        'github_subdir' => 'admin-panel',
+        'github_token' => '',
+        'github_last_sha' => '',
+        'github_last_updated' => '',
     ];
 
     $insert = $pdo->prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');

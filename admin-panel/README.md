@@ -2,6 +2,8 @@
 
 The Streamline Remote Admin Panel is a lightweight, self-hosted PHP web application that controls what URLs and content types are allowed or blocked across all connected Windows 11 Streamline clients.
 
+For a complete walkthrough of every admin screen—including how to allow/block URLs, manage default categories, customize the block page, handle access requests, and pull updates from GitHub—see **[`ADMIN-GUIDE.md`](ADMIN-GUIDE.md)**.
+
 ## Requirements
 
 - PHP 8.0 or newer

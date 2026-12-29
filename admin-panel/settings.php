@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/mailer.php';
+require_once __DIR__ . '/includes/github_updater.php';
 require_auth();
 
 $pdo = db();
@@ -42,6 +43,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($op === 'regen_key') {
         set_setting('api_key', bin2hex(random_bytes(24)));
         flash('success', 'New API key generated. Update your Windows 11 Streamline clients with the new key.');
+    } elseif ($op === 'save_github') {
+        set_setting('github_repo', trim((string)($_POST['github_repo'] ?? 'mossdrive/streamline')));
+        set_setting('github_branch', trim((string)($_POST['github_branch'] ?? 'main')) ?: 'main');
+        set_setting('github_subdir', trim((string)($_POST['github_subdir'] ?? 'admin-panel')));
+        if (($_POST['github_token'] ?? '') !== '') {
+            set_setting('github_token', trim((string)$_POST['github_token']));
+        } elseif (!empty($_POST['clear_github_token'])) {
+            set_setting('github_token', '');
+        }
+        flash('success', 'GitHub update settings saved.');
+    } elseif ($op === 'github_check') {
+        $res = github_check_latest(
+            get_setting('github_repo', 'mossdrive/streamline'),
+            get_setting('github_branch', 'main'),
+            get_setting('github_token', '')
+        );
+        if ($res['ok']) {
+            $cur = get_setting('github_last_sha', '');
+            $status = ($cur !== '' && $cur === $res['sha']) ? 'Already up to date' : 'Update available';
+            $firstLine = strtok($res['message'], "\r\n") ?: '';
+            flash('success', "$status — Latest commit: {$res['short_sha']} (\"$firstLine\")");
+        } else {
+            flash('error', 'GitHub check failed: ' . $res['error']);
+        }
+    } elseif ($op === 'github_pull') {
+        $res = github_pull_update(
+            get_setting('github_repo', 'mossdrive/streamline'),
+            get_setting('github_branch', 'main'),
+            get_setting('github_subdir', 'admin-panel'),
+            get_setting('github_token', '')
+        );
+        if ($res['ok']) {
+            flash('success', "Updated {$res['updated']} files from GitHub ({$res['short_sha']}). Your database and uploads were preserved.");
+        } else {
+            flash('error', 'GitHub pull failed: ' . $res['error']);
+        }
     } elseif ($op === 'change_password') {
         $current = (string)($_POST['current_password'] ?? '');
         $new1    = (string)($_POST['new_password'] ?? '');
@@ -202,6 +239,62 @@ render_header('Settings', 'settings');
         <input type="password" name="confirm_password" class="form-control" minlength="8" required>
       </div>
       <button type="submit" class="btn">Update Password</button>
+    </form>
+  </div>
+</div>
+
+<div class="card" id="github-update">
+  <div class="card-title">Update from GitHub</div>
+  <p class="card-sub">Pull the latest Admin Panel files directly from GitHub without overwriting your database (<span class="mono">data/</span>) or uploaded logos (<span class="mono">assets/uploads/</span>).</p>
+  <?php if (!empty($s['github_last_sha'])): ?>
+    <p style="font-size:13px; color:var(--muted); margin-bottom:14px;">
+      Last pulled commit: <span class="mono"><strong><?= e(substr($s['github_last_sha'], 0, 7)) ?></strong></span>
+      <?php if (!empty($s['github_last_updated'])): ?>
+        (<?= e($s['github_last_updated']) ?>)
+      <?php endif; ?>
+    </p>
+  <?php endif; ?>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+    <input type="hidden" name="op" value="save_github">
+    <div class="form-grid">
+      <div class="form-group">
+        <label>GitHub Repository (owner/repo)</label>
+        <input type="text" name="github_repo" class="form-control" value="<?= e($s['github_repo'] ?? 'mossdrive/streamline') ?>" required>
+      </div>
+      <div class="form-group">
+        <label>Branch</label>
+        <input type="text" name="github_branch" class="form-control" value="<?= e($s['github_branch'] ?? 'main') ?>" required>
+      </div>
+      <div class="form-group">
+        <label>Subfolder in Repo</label>
+        <input type="text" name="github_subdir" class="form-control" value="<?= e($s['github_subdir'] ?? 'admin-panel') ?>">
+      </div>
+      <div class="form-group">
+        <label>GitHub Token (only needed for private repos)</label>
+        <input type="password" name="github_token" class="form-control" placeholder="<?= !empty($s['github_token']) ? '•••••••• (saved)' : 'Leave blank for public repo' ?>">
+      </div>
+    </div>
+    <?php if (!empty($s['github_token'])): ?>
+      <label class="checkbox-row">
+        <input type="checkbox" name="clear_github_token" value="1">
+        <span>Clear saved GitHub token</span>
+      </label>
+    <?php endif; ?>
+    <div class="actions-inline">
+      <button type="submit" class="btn btn-secondary">Save GitHub Settings</button>
+    </div>
+  </form>
+  <div class="actions-inline" style="margin-top:12px;">
+    <form method="post" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+      <input type="hidden" name="op" value="github_check">
+      <button type="submit" class="btn btn-secondary">Check for Updates</button>
+    </form>
+    <form method="post" style="display:inline;" onsubmit="return confirm('Pull the latest Admin Panel files from GitHub? Your database and settings will be preserved.');">
+      <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+      <input type="hidden" name="op" value="github_pull">
+      <button type="submit" class="btn btn-success">Pull Latest from GitHub</button>
     </form>
   </div>
 </div>
