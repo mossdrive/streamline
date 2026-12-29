@@ -8,7 +8,7 @@ public sealed class ConfigForm : Form
     public ConfigForm()
     {
         Text = "Configure Streamline";
-        Icon = Program.LoadAppIcon();
+        try { Icon = Program.LoadAppIcon(); } catch { }
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;

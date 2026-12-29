@@ -12,7 +12,7 @@ public sealed class StatusForm : Form
     public StatusForm(Action onConfigure, Action onOpenAdmin)
     {
         Text = "Streamline Internet Filter";
-        Icon = Program.LoadAppIcon();
+        try { Icon = Program.LoadAppIcon(); } catch { }
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;

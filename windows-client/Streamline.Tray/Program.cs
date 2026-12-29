@@ -16,18 +16,44 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) =>
+        {
+            MessageBox.Show(
+                "Streamline encountered an unexpected error:\n\n" + e.Exception.Message,
+                "Streamline",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        };
         Application.Run(new TrayContext());
     }
 
     public static Icon LoadAppIcon()
     {
+        // Prefer Windows native icon extraction from the executable's Win32 resource
+        // (avoids System.Drawing.Icon crashes on 256x256 PNG-compressed ICO frames in Form.Icon)
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(exePath);
+                if (extracted != null)
+                    return extracted;
+            }
+        }
+        catch { }
+
         try
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Streamline.Tray.streamline.ico");
             if (stream != null)
-                return new Icon(stream);
+            {
+                return new Icon(stream, new Size(32, 32));
+            }
         }
         catch { }
+
         return SystemIcons.Shield;
     }
 
