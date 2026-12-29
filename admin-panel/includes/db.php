@@ -177,6 +177,14 @@ function init_schema(PDO $pdo): void
     foreach ($defaults as $k => $v) {
         $insert->execute([$k, $v]);
     }
+
+    // Seed default URL and Content-Type filter catalogs on fresh install
+    $seeded = $pdo->query("SELECT value FROM settings WHERE key = 'defaults_seeded'")->fetchColumn();
+    if ($seeded !== '1') {
+        require_once __DIR__ . '/default_filters.php';
+        seed_default_filters($pdo, false);
+        $insert->execute(['defaults_seeded', '1']);
+    }
 }
 
 function get_all_settings(bool $fresh = false): array

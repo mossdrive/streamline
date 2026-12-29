@@ -2,37 +2,29 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/default_filters.php';
 require_auth();
 
 $pdo = db();
-
-$presets = [
-    'video'      => ['label' => 'Videos & Streaming', 'mimes' => ['video/*', 'application/x-mpegurl', 'application/vnd.apple.mpegurl', 'application/dash+xml']],
-    'audio'      => ['label' => 'Audio', 'mimes' => ['audio/*']],
-    'images'     => ['label' => 'Images', 'mimes' => ['image/*']],
-    'exe'        => ['label' => 'Executables & Installers', 'mimes' => ['application/x-msdownload', 'application/x-dosexec', 'application/x-msi', 'application/vnd.microsoft.portable-executable']],
-    'archives'   => ['label' => 'Archives (ZIP/RAR/7z)', 'mimes' => ['application/zip', 'application/x-rar-compressed', 'application/x-7z-compressed', 'application/gzip']],
-    'pdf'        => ['label' => 'PDF Documents', 'mimes' => ['application/pdf']],
-    'octet'      => ['label' => 'Binary Downloads (octet-stream)', 'mimes' => ['application/octet-stream']],
-];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
     $op = $_POST['op'] ?? '';
 
-    if ($op === 'add_preset') {
-        $key = $_POST['preset'] ?? '';
-        if (isset($presets[$key])) {
-            $stmt = $pdo->prepare('INSERT INTO content_rules (action, mime_pattern, label, device_id, enabled, notes) VALUES (?, ?, ?, ?, 1, ?)');
-            foreach ($presets[$key]['mimes'] as $mime) {
-                $exists = $pdo->prepare("SELECT COUNT(*) FROM content_rules WHERE mime_pattern = ? AND device_id = '' AND action = 'block'");
-                $exists->execute([$mime]);
-                if ((int)$exists->fetchColumn() === 0) {
-                    $stmt->execute(['block', $mime, $presets[$key]['label'], '', 'Added from preset']);
-                }
-            }
-            flash('success', 'Added block rules for ' . $presets[$key]['label'] . '.');
+    if ($op === 'toggle_group') {
+        $label = trim((string)($_POST['label'] ?? ''));
+        $enable = ($_POST['enable'] ?? '1') === '1' ? 1 : 0;
+        if ($label !== '') {
+            $pdo->prepare("UPDATE content_rules SET enabled = ? WHERE label = ? AND action = 'block'")->execute([$enable, $label]);
+            flash('success', ($enable ? 'Enabled' : 'Disabled') . " Content-Type filter: $label.");
         }
+        header('Location: content-rules.php');
+        exit;
+    }
+
+    if ($op === 'restore_defaults') {
+        $added = seed_default_filters($pdo, true);
+        flash('success', "Restored default Content-Type filters ({$added['content']} rules added).");
         header('Location: content-rules.php');
         exit;
     }
@@ -72,24 +64,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $devices = $pdo->query('SELECT device_id, hostname FROM devices ORDER BY hostname ASC')->fetchAll();
-$rules = $pdo->query('SELECT * FROM content_rules ORDER BY id DESC')->fetchAll();
+
+$groupRows = $pdo->query("
+    SELECT label,
+           COUNT(*) AS total,
+           SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active_count
+    FROM content_rules
+    WHERE action = 'block' AND label != ''
+    GROUP BY label
+    ORDER BY label ASC
+")->fetchAll();
+
+$rules = $pdo->query('SELECT * FROM content_rules ORDER BY enabled DESC, label ASC, id DESC')->fetchAll();
 
 render_header('Content-Type Rules', 'content-rules');
 ?>
 
 <div class="card">
-  <div class="card-title">Quick Category Presets (One-Click Block)</div>
-  <p class="card-sub">Click any category to immediately block those MIME types across all devices.</p>
-  <div class="preset-grid">
-    <?php foreach ($presets as $k => $p): ?>
-      <form method="post" style="display:inline;">
-        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
-        <input type="hidden" name="op" value="add_preset">
-        <input type="hidden" name="preset" value="<?= e($k) ?>">
-        <button type="submit" class="btn btn-secondary btn-sm">+ Block <?= e($p['label']) ?></button>
-      </form>
-    <?php endforeach; ?>
+  <div class="actions-inline" style="justify-content:space-between; margin-bottom:10px;">
+    <div>
+      <div class="card-title" style="margin-bottom:4px;">Default Content-Type Filters</div>
+      <p class="card-sub" style="margin:0;">Turn any content category on or off with one click. All default content filters start off until you enable them.</p>
+    </div>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+      <input type="hidden" name="op" value="restore_defaults">
+      <button type="submit" class="btn btn-sm btn-secondary">Restore Missing Defaults</button>
+    </form>
   </div>
+  <?php if ($groupRows): ?>
+    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:12px; margin-top:12px;">
+      <?php foreach ($groupRows as $g): ?>
+        <?php $isOn = (int)$g['active_count'] > 0; ?>
+        <div style="border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:#f8fafc; display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong><?= e($g['label']) ?></strong>
+            <span class="badge <?= $isOn ? 'badge-block' : 'badge-muted' ?>"><?= $isOn ? 'Blocking' : 'Off' ?></span>
+          </div>
+          <div style="font-size:12px; color:var(--muted);"><?= (int)$g['active_count'] ?> of <?= (int)$g['total'] ?> MIME rules active</div>
+          <div>
+            <form method="post" style="display:inline;">
+              <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+              <input type="hidden" name="op" value="toggle_group">
+              <input type="hidden" name="label" value="<?= e($g['label']) ?>">
+              <input type="hidden" name="enable" value="<?= $isOn ? '0' : '1' ?>">
+              <button type="submit" class="btn btn-sm <?= $isOn ? 'btn-secondary' : 'btn-danger' ?>">
+                <?= $isOn ? 'Turn Off' : 'Turn On' ?>
+              </button>
+            </form>
+          </div>
+        </div>
+      <?php endforeach; ?>
+    </div>
+  <?php endif; ?>
 </div>
 
 <div class="card">
@@ -135,7 +162,7 @@ render_header('Content-Type Rules', 'content-rules');
 <div class="card">
   <div class="card-title">Configured Content-Type Rules (<?= count($rules) ?>)</div>
   <?php if (!$rules): ?>
-    <p style="color:var(--muted);">No content-type rules configured yet. Use a preset above or add a custom MIME pattern.</p>
+    <p style="color:var(--muted);">No content-type rules configured yet.</p>
   <?php else: ?>
     <div class="table-wrap">
       <table>
